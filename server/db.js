@@ -1,16 +1,14 @@
 const mongoose = require("mongoose");
 
-mongoose.connect(process.env.MONGO_URI || "", {
-  useNewUrlParser: true,
-  useUnifiedTopology: true
-});
+mongoose.connection.on("connected", () => console.log("MongoDB connected"));
+mongoose.connection.on("error", error => console.error("MongoDB error:", error.message));
+mongoose.connection.on("disconnected", () => console.warn("MongoDB disconnected"));
 
-mongoose.connection.on("connected", () => {
-  console.log("✅ Mongo connected");
-});
-
-mongoose.connection.on("error", (err) => {
-  console.log("❌ Mongo error:", err.message);
-});
+if (process.env.MONGO_URI) {
+  mongoose.connect(process.env.MONGO_URI, { serverSelectionTimeoutMS: 10000 })
+    .catch(error => console.error("MongoDB connection failed:", error.message));
+} else {
+  console.warn("MONGO_URI is not configured; database-backed endpoints will be unavailable.");
+}
 
 module.exports = mongoose;
