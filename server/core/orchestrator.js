@@ -1,137 +1,65 @@
-// NO node-fetch needed
-
-// ===== STEP PARSER =====
+// Commands are intentionally limited to explicit, admin-authenticated actions.
 function splitSteps(command) {
-  return command
-    .split(/then|and/i)
-    .map(s => s.trim())
-    .filter(Boolean);
+  return command.split(/then|and/i).map(step => step.trim()).filter(Boolean);
 }
 
-// ===== SIMPLE RULE PARSER =====
 function classifyStep(step) {
-  const s = step.toLowerCase();
-
-  if (s.includes("deploy")) return { action: "deploy_render" };
-  if (s.includes("push")) return { action: "push_github" };
-
-  if (s.includes("update env")) {
-    const match = step.match(/([A-Z0-9_]+)\s*=\s*(.+)/i);
-    if (match) {
-      return {
-        action: "update_env",
-        key: match[1],
-        value: match[2]
-      };
-    }
+  const lower = step.toLowerCase();
+  if (/\bdeploy\b/.test(lower)) return { action: "deploy_render" };
+  if (/\bpush\b/.test(lower)) return { action: "push_github" };
+  if (lower.includes("update env")) {
+    const match = step.match(/([A-Z][A-Z0-9_]*)\s*=\s*(.+)/);
+    if (match) return { action: "update_env", key: match[1], value: match[2].trim() };
     return { action: "update_env" };
   }
-
   return { action: "unknown", raw: step };
 }
 
-// ===== ACTIONS =====
-
 async function deployRender() {
   const key = process.env.RENDER_API_KEY;
-  const SERVICE_ID = process.env.RENDER_SERVICE_ID;
-
-  if (!key || !SERVICE_ID)
-    return { error: "Missing Render config" };
-
-  await fetch(`https://api.render.com/v1/services/${SERVICE_ID}/deploys`, {
+  const serviceId = process.env.RENDER_SERVICE_ID;
+  if (!key || !serviceId) return { error: "RENDER_API_KEY and RENDER_SERVICE_ID are required." };
+  const response = await fetch(`https://api.render.com/v1/services/${encodeURIComponent(serviceId)}/deploys`, {
     method: "POST",
-    headers: {
-      Authorization: `Bearer ${key}`
-    }
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" }
   });
-
+  if (!response.ok) return { error: `Render rejected the deployment request (HTTP ${response.status}).` };
   return { status: "deploy_triggered" };
-}
-
-async function pushGitHub() {
-  return { status: "github_push_simulated" };
 }
 
 async function updateEnv(key, value) {
   const apiKey = process.env.RENDER_API_KEY;
-  const SERVICE_ID = process.env.RENDER_SERVICE_ID;
-
-  if (!apiKey || !SERVICE_ID)
-    return { error: "Missing Render config" };
-
-  await fetch(`https://api.render.com/v1/services/${SERVICE_ID}/env-vars`, {
+  const serviceId = process.env.RENDER_SERVICE_ID;
+  if (!apiKey || !serviceId) return { error: "RENDER_API_KEY and RENDER_SERVICE_ID are required." };
+  if (!/^[A-Z][A-Z0-9_]{1,63}$/.test(key) || !value || value.length > 4000) {
+    return { error: "Invalid environment variable name or value." };
+  }
+  const response = await fetch(`https://api.render.com/v1/services/${encodeURIComponent(serviceId)}/env-vars`, {
     method: "PUT",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json"
-    },
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
     body: JSON.stringify([{ key, value }])
   });
-
+  if (!response.ok) return { error: `Render rejected the environment update (HTTP ${response.status}).` };
   return { status: "env_updated", key };
 }
 
-// ===== EXECUTOR =====
-
-async function executeStep(stepObj) {
-
-  if (stepObj.action === "deploy_render") {
-    return await deployRender();
+async function executeStep(step) {
+  if (step.action === "deploy_render") return deployRender();
+  if (step.action === "update_env") {
+    if (!step.key || !step.value) return { error: "An explicit KEY=value is required." };
+    return updateEnv(step.key, step.value);
   }
-
-  if (stepObj.action === "push_github") {
-    return await pushGitHub();
-  }
-
-  if (stepObj.action === "update_env") {
-    if (!stepObj.key || !stepObj.value) {
-      return { error: "Missing key/value" };
-    }
-    return await updateEnv(stepObj.key, stepObj.value);
-  }
-
-  return { status: "unknown_step", step: stepObj };
+  if (step.action === "push_github") return { error: "GitHub push is not implemented in this repository." };
+  return { error: "Unsupported command.", step: step.raw };
 }
 
-// ===== MAIN WORKFLOW =====
-
 async function runAICommand(command) {
-
-  const steps = splitSteps(command);
-
-  let results = [];
-
-  for (let step of steps) {
-
-    const parsed = classifyStep(step);
-
-    let attempts = 0;
-    let success = false;
-    let result;
-
-    while (attempts < 2 && !success) {
-      try {
-        result = await executeStep(parsed);
-
-        if (!result.error) success = true;
-        else attempts++;
-
-      } catch (e) {
-        attempts++;
-        result = { error: e.message };
-      }
-    }
-
-    results.push({
-      step,
-      result
-    });
+  const results = [];
+  for (const step of splitSteps(command)) {
+    const result = await executeStep(classifyStep(step));
+    results.push({ step, result });
   }
-
-  return {
-    workflow: results
-  };
+  return { workflow: results };
 }
 
 module.exports = { runAICommand };
