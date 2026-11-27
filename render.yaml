@@ -12,7 +12,7 @@ services:
         value: 22
       - key: MONGO_URI
         sync: false
-      - key: OPENAI_API_KEY
+      - key: AI_DEVOPS_ADMIN_TOKEN
         sync: false
       - key: ENABLE_AUTOMATION
         value: "false"
